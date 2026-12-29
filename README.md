@@ -15,6 +15,7 @@ Unofficial. Not affiliated with, endorsed by or sponsored by Anthropic or Nous R
 - A flat, neutral palette for light and dark mode, with serif replies and titles.
 - A short sidebar. Anything it doesn't list, including pages from other plugins, folds under **More**.
 - A **Projects** page, and a page for each project with its own message box, chats, instructions and files. Ctrl-click opens a project in its own tab.
+- **Notes**: one notepad for yourself, the same in every project. It sits on each project page, and the title bar button (or Ctrl+Shift+E) keeps it open beside your chats. It saves as you type.
 - A greeting on new chats. Add your name in Settings > Plugins > Hermthropic.
 
 ## Install
@@ -27,7 +28,7 @@ Then switch it on in Hermes Desktop under **Capabilities > Plugins**. It selects
 
 **Use the classic layout for the full look.** In Hermes' redesigned layout you get the palette and the Projects page only.
 
-**In the browser:** it also works in the official Hermes Webapp (tested in Chrome on Linux). A web page can't open your file manager, so **Open** on a project lists its files there instead, and clicking one downloads it.
+**In the browser, or with Hermes on another computer:** both work (the browser was tested in Chrome on Linux). Your file manager can't reach those folders, so **Open** on a project lists its files instead, and clicking one downloads it.
 
 Needs Hermes 1.0.3 or newer. Built and tested on Linux with Hermes 1.1.0; macOS and Windows are untested.
 
@@ -35,9 +36,10 @@ Needs Hermes 1.0.3 or newer. Built and tested on Linux with Hermes 1.1.0; macOS 
 
 - It restyles Hermes' own sidebar, tabs, message box and chat with CSS that targets the app's internal markup. A Hermes update can break parts of the look.
 - It handles clicks on its own Search and More rows, and on the project name it adds to a chat's tab.
-- On a project page, **Instructions** reads and writes that project's instruction file (such as `AGENTS.md`), and **Attach**, **Add folder** and **Files** use Hermes' file picker and folder opener. In the browser, the plugin shows its own folder window, which can also make a new folder, and reads and saves through your Hermes server.
+- On a project page, **Instructions** reads and writes that project's instruction file (such as `AGENTS.md`), and **Attach**, **Add folder** and **Files** use Hermes' file picker and folder opener. In the browser, or when Hermes runs on another computer, the plugin shows its own folder window, which can also make a new folder, and reads and saves through your Hermes server.
+- **Notes** are a plain text file on the computer Hermes runs on, `~/.hermes/notepad.md`. The plugin never adds them to a chat, but an agent that can read your files can open that file. Text that hasn't been saved yet is kept in the plugin's own storage until it has.
 - It creates, edits and archives Hermes projects, and starts chats in them, only when you ask it to.
-- Pins, sort order and your name stay in the plugin's own storage. It makes no network requests of its own.
+- Pins, sort order and your name stay in the plugin's own storage. It talks only to your Hermes server.
 
 ## Works well with
 

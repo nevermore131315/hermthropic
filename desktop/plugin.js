@@ -20,10 +20,12 @@ import {
   host,
   Input,
   isImeComposing,
+  KEYBINDS_AREA,
   ListRow,
   ModelCatalogMenu,
   ModelMenuCloseContext,
   PALETTE_AREA,
+  PANES_AREA,
   queryClient,
   requestTheme,
   ROUTES_AREA,
@@ -40,7 +42,7 @@ import { useEffect, useRef, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
 const ID = 'hermthropic'
-const VERSION = '0.2.0'
+const VERSION = '0.3.0'
 const PROJECTS_PATH = '/projects'
 const PAGE = 25
 
@@ -147,6 +149,7 @@ const ICON = {
   close: "<path d='M18 6 6 18'/><path d='m6 6 12 12'/>",
   files: "<path d='M15 2h-4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V8'/><path d='M16.706 2.706A2.4 2.4 0 0 0 15 2v5a1 1 0 0 0 1 1h5a2.4 2.4 0 0 0-.706-1.706z'/><path d='M5 7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 1.732-1'/>",
   inbox: "<polyline points='22 12 16 12 14 15 10 15 8 12 2 12'/><path d='M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11'/>",
+  notes: "<path d='M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.4'/><path d='M2 6h4'/><path d='M2 10h4'/><path d='M2 14h4'/><path d='M2 18h4'/><path d='M21.378 5.626a1 1 0 1 0-3.004-3.004l-5.01 5.012a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506z'/>",
   instructions: "<path d='M15 12h-5'/><path d='M15 8h-5'/><path d='M19 17V5a2 2 0 0 0-2-2H4'/><path d='M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3'/>",
   library: "<path d='m16 6 4 14'/><path d='M12 6v14'/><path d='M8 8v12'/><path d='M4 4v16'/>",
   mic: "<path d='M12 19v3'/><path d='M19 10v2a7 7 0 0 1-14 0v-2'/><rect x='9' y='2' width='6' height='13' rx='3'/>",
@@ -411,6 +414,16 @@ button.ht-row:hover .ht-title { text-decoration: underline; text-underline-offse
 .ht-folders > input { margin: 4px 8px; width: auto; }
 .ht-folders > .ht-dim { padding-inline: 8px !important; }
 .ht-form label { display: grid; gap: 6px; font-size: 13px; }
+.ht-notes { display: grid; gap: 6px; font-size: 13px; line-height: 18px; }
+.ht-side .ht-notes { margin-top: 14px; }
+.ht-notes textarea { width: 100%; min-height: 160px; max-height: 50vh; field-sizing: content; resize: none; border: 1px solid var(--ui-stroke-secondary); border-radius: 10px; padding: 10px 12px; background: color-mix(in srgb, var(--ui-text-primary) 4%, transparent); color: var(--ui-text-primary); font: inherit; font-size: 14px; line-height: 20px; outline: none; }
+.ht-notes textarea:focus-visible { border-color: var(--ui-text-quaternary); outline: none !important; }
+.ht-notes > .ht-dim { min-height: 18px; }
+.ht-notes-pick { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.ht-notes-pane { height: 100%; display: flex; flex-direction: column; padding: 10px 14px 12px; border-left: 1px solid var(--ui-stroke-secondary); background: var(--ui-bg-chrome); color: var(--ui-text-primary); font-size: 14px; line-height: 20px; }
+html[data-shell='portal'] .ht-notes-pane { padding-top: 48px; }
+.ht-notes-pane > .ht-notes { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr) auto; margin-top: 6px; }
+.ht-notes-pane textarea { height: 100%; max-height: none; field-sizing: fixed; border: 0; border-radius: 0; padding: 0; background: none; }
 .ht-page :is(button, input, textarea):focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
 .ht-box textarea:focus-visible, .ht-search input:focus-visible { outline: none; }
 `
@@ -522,16 +535,20 @@ const openOnClick = project => ({
 const IMAGE = /\.(?:png|jpe?g|gif|webp|bmp)$/i
 const baseName = path => path.split(/[\\/]/).pop()
 
-// ── Browser Webapp ───────────────────────────────────────────────────────────
-// A web page has no native folder dialog, file manager or direct file writes, so there the
-// folder buttons use FolderDialog and saves go through the server Hermes runs on.
+// ── Where the folders are ────────────────────────────────────────────────────
+// Project folders are on the computer Hermes runs on. The app's own folder dialog, file manager and file
+// calls only reach the computer the window is on, and a web page has none of them. So unless both are the
+// same computer, folder buttons use FolderDialog, and reads and saves go through the Hermes server.
 
 const inBrowser = () => document.documentElement.dataset.hermesDesktopHost === 'browser'
+const isHere = () => !inBrowser() && host.state.connectionId.get() === 'local'
 
-// Name the connection: without it the request goes to the machine serving the page, not the project's.
+// Name the connection: without it the request goes to the window's primary server, not the project's.
 const server = (path, body) => window.hermesDesktop.api({ body, connectionId: host.state.connectionId.get(), method: body ? 'POST' : 'GET', path, profile: profileNow() })
 
-const saveText = (path, content) => inBrowser() ? server('/api/fs/write-text', { content, path }) : window.hermesDesktop.writeTextFile(path, content)
+const readFolder = path => isHere() ? window.hermesDesktop.readDir(path) : server(`/api/fs/list?path=${encodeURIComponent(path)}`)
+const readText = path => isHere() ? window.hermesDesktop.readFileText(path, { full: true }) : server(`/api/fs/read-text?full=1&path=${encodeURIComponent(path)}`)
+const saveText = (path, content) => isHere() ? window.hermesDesktop.writeTextFile(path, content) : server('/api/fs/write-text', { content, path })
 
 const parentOf = path => {
   const up = path.replace(/[\\/]+$/, '').replace(/[^\\/]+$/, '')
@@ -549,7 +566,7 @@ function useFolderPicker() {
   const [ask, setAsk] = useState(null)
 
   const pick = async ({ title }) => {
-    if (!inBrowser()) {
+    if (isHere()) {
       return (await window.hermesDesktop.selectPaths({ directories: true, title }))?.[0]
     }
 
@@ -585,7 +602,7 @@ function FolderDialog({ onClose, root, title }) {
       setRows(null)
       setProblem('')
 
-      const { entries = [], error } = await window.hermesDesktop.readDir(path)
+      const { entries = [], error } = await readFolder(path)
 
       if (error) {
         throw new Error(error)
@@ -690,6 +707,22 @@ function FolderDialog({ onClose, root, title }) {
   })
 }
 
+/** A picked path means nothing to a Hermes on another computer, so there the file itself is sent. The browser has already uploaded it. */
+async function attachFile(live, path) {
+  const image = IMAGE.test(path)
+  const name = baseName(path)
+
+  if (isHere() || inBrowser()) {
+    return host.request(image ? 'image.attach' : 'file.attach', { ...live, path, ...(image ? {} : { name }) })
+  }
+
+  const url = await window.hermesDesktop.readFileDataUrlForAttach(path)
+
+  return image
+    ? host.request('image.attach_bytes', { ...live, content_base64: url.slice(url.indexOf(',') + 1), filename: name })
+    : host.request('file.attach', { ...live, data_url: url, name })
+}
+
 /** The chat has no stored row until its first message lands, so send first and open second. */
 async function startChat(project, { choice, files, text }) {
   const profile = profileNow()
@@ -716,8 +749,7 @@ async function startChat(project, { choice, files, text }) {
   const refs = []
 
   for (const path of files) {
-    const image = IMAGE.test(path)
-    const sent = await host.request(image ? 'image.attach' : 'file.attach', { ...live, path, ...(image ? {} : { name: baseName(path) }) })
+    const sent = await attachFile(live, path)
 
     if (!sent.attached) {
       throw new Error(sent.message || `Could not attach ${baseName(path)}`)
@@ -738,7 +770,7 @@ async function startChat(project, { choice, files, text }) {
 const INSTRUCTION_FILES = ['.hermes.md', 'HERMES.md', 'AGENTS.override.md', 'AGENTS.md', 'agents.md', 'CLAUDE.md', 'claude.md']
 
 async function readInstructions(root) {
-  const { entries = [] } = await window.hermesDesktop.readDir(root)
+  const { entries = [] } = await readFolder(root)
   const present = new Set(entries.map(entry => entry.name))
   const name = INSTRUCTION_FILES.find(file => present.has(file))
 
@@ -746,7 +778,7 @@ async function readInstructions(root) {
     return { exists: false, name: 'AGENTS.md', text: '' }
   }
 
-  const file = await window.hermesDesktop.readFileText(`${root}/${name}`, { full: true })
+  const file = await readText(`${root}/${name}`)
 
   if (typeof file?.text !== 'string' || file.truncated || file.binary) {
     throw new Error(`${name} could not be read in full, so it was not opened for editing.`)
@@ -914,6 +946,315 @@ function InstructionsDialog({ onClose, project }) {
   })
 }
 
+const NoteIcon = ({ size }) => jsx(Icon, { name: 'notes', size })
+
+// ── Notes ────────────────────────────────────────────────────────────────────
+// One plain-text notepad per Hermes server, the same in every project and chat. It is a file on the
+// server, so every device connected to it shows the same notes. Nothing here adds it to a chat.
+
+const NOTES_FILE = '~/.hermes/notepad.md'
+const NOTES_PANE = `${ID}:notes`
+const NOTES_SAVE = 500
+const NOTES_CHECK = 5_000
+const pads = new Map() // connection id -> pad, so switching servers can't carry notes from one to another
+const $notesOpen = atom(false) // the side pane
+let toggleNotes = () => {}
+
+/** `base` is what the server last held as far as this window knows (null: not read yet). Text that differs from it is unsaved. */
+function makePad(connectionId) {
+  const draftKey = `notes:${connectionId ?? ''}`
+  const draft = store.get(draftKey, null) // typed earlier and never confirmed as saved
+  const $pad = atom({ base: draft?.base ?? null, problem: false, text: draft?.text ?? '', theirs: null })
+  let running = null
+  let timer = null
+
+  const call = (path, body) => window.hermesDesktop.api({ body, connectionId, method: body ? 'POST' : 'GET', path })
+  const unsaved = () => $pad.get().base !== null && $pad.get().text !== $pad.get().base
+
+  const set = patch => {
+    const now = $pad.get()
+
+    if (Object.keys(patch).some(key => patch[key] !== now[key])) {
+      $pad.set({ ...now, ...patch })
+    }
+  }
+
+  const read = async () => {
+    try {
+      const file = await call(`/api/fs/read-text?full=1&path=${encodeURIComponent(NOTES_FILE)}`)
+
+      if (typeof file?.text !== 'string' || file.truncated || file.binary) {
+        throw new Error('The notes file could not be read in full.')
+      }
+
+      return file.text
+    } catch (error) {
+      if (/\b404\b/.test(String(error?.message ?? error))) {
+        return '' // nothing written yet
+      }
+
+      throw error
+    }
+  }
+
+  const check = async () => {
+    const now = await read()
+    const { base, text, theirs } = $pad.get() // after the wait: typing may have gone on
+
+    if (theirs !== null) {
+      return set({ theirs: now })
+    }
+
+    if (!unsaved()) {
+      return set({ base: now, text: now })
+    }
+
+    if (now !== base && now !== text) {
+      return set({ theirs: now }) // changed on another device since: ask, never overwrite
+    }
+
+    if (now !== text) {
+      await call('/api/fs/write-text', { content: text, path: NOTES_FILE })
+    }
+
+    set({ base: text })
+    keepDraft()
+  }
+
+  const keepDraft = () => {
+    if (unsaved()) {
+      store.set(draftKey, { base: $pad.get().base, text: $pad.get().text })
+    } else {
+      store.remove(draftKey)
+    }
+  }
+
+  const later = wait => {
+    clearTimeout(timer)
+    timer = setTimeout(() => {
+      keepDraft()
+      void sync()
+    }, wait)
+  }
+
+  /** Read, then save if there is something to save. One at a time, so an old read can't undo a newer save. */
+  const sync = () => (running ??= check()
+    .then(
+      () => set({ problem: false }),
+      error => {
+        console.warn(`[${ID}] notes`, error)
+        set({ problem: true })
+      }
+    )
+    .finally(() => {
+      running = null
+
+      if (unsaved() && $pad.get().theirs === null) {
+        later($pad.get().problem ? NOTES_CHECK : NOTES_SAVE)
+      }
+    }))
+
+  const flush = () => {
+    if (unsaved()) {
+      keepDraft()
+      void sync()
+    }
+  }
+
+  return {
+    $pad,
+    edit: text => {
+      set({ text })
+      later(NOTES_SAVE)
+    },
+    flush,
+    settle: both => {
+      const { text, theirs } = $pad.get()
+
+      set({ base: theirs, text: both ? `${theirs.trimEnd()}\n\n--- Also written on this device ---\n\n${text}` : theirs, theirs: null })
+      keepDraft()
+      flush()
+    },
+    stop: () => {
+      flush()
+      clearTimeout(timer)
+    },
+    watch: () => {
+      const look = () => !document.hidden && void sync()
+      const poll = setInterval(look, NOTES_CHECK)
+
+      look()
+      window.addEventListener('focus', look)
+
+      return () => {
+        clearInterval(poll)
+        window.removeEventListener('focus', look)
+        flush()
+      }
+    }
+  }
+}
+
+function padFor(connectionId) {
+  if (!pads.has(connectionId)) {
+    pads.set(connectionId, makePad(connectionId))
+  }
+
+  return pads.get(connectionId)
+}
+
+function Notes() {
+  const pad = padFor(useValue(host.state.connectionId))
+  const { base, problem, text, theirs } = useValue(pad.$pad)
+
+  useEffect(() => pad.watch(), [pad])
+
+  const status = base === null
+    ? problem ? "Hermes can't be reached. Trying again…" : 'Loading…'
+    : text === base
+      ? problem ? "Hermes can't be reached. These may be out of date." : text && 'Saved'
+      : problem ? "Not saved yet: Hermes can't be reached. Kept on this device until it can." : 'Saving…'
+
+  return jsxs('div', {
+    className: 'ht-notes',
+    children: [
+      jsx('textarea', {
+        'aria-label': 'Notes',
+        'data-emoji-shortcodes': '',
+        disabled: base === null,
+        onBlur: pad.flush,
+        onChange: event => pad.edit(event.target.value),
+        placeholder: 'Notes to yourself. They stay the same in every project.',
+        value: text
+      }),
+      theirs === null
+        ? jsx('div', { className: 'ht-dim', role: 'status', children: status })
+        : jsxs('div', {
+            role: 'alert',
+            children: [
+              'These notes were also changed somewhere else.',
+              jsxs('div', {
+                className: 'ht-notes-pick',
+                children: [
+                  jsx(Button, { onClick: () => pad.settle(true), size: 'sm', type: 'button', children: 'Keep both' }),
+                  jsx(Button, { onClick: () => pad.settle(false), size: 'sm', type: 'button', variant: 'secondary', children: 'Use the other one' })
+                ]
+              })
+            ]
+          })
+    ]
+  })
+}
+
+const NotesPane = () => jsxs('div', {
+  className: 'ht-notes-pane',
+  children: [
+    jsxs('div', { className: 'ht-head', children: ['Notes', jsx(IconButton, { icon: 'close', label: 'Close notes', onClick: () => toggleNotes(), size: 16 })] }),
+    jsx(Notes, {})
+  ]
+})
+
+/** On a project page: the notepad itself, unless it is already open in the side pane. */
+function NotesRow() {
+  const inPane = useValue($notesOpen)
+
+  return jsxs('div', {
+    children: [
+      jsxs('div', {
+        className: 'ht-row',
+        children: [
+          jsx(NoteIcon, {}),
+          jsx('span', { className: 'ht-title', children: 'Notes' }),
+          jsx('button', { className: 'ht-link', onClick: () => toggleNotes(), title: inPane ? 'Close the side pane' : 'Keep these notes open beside your chats', type: 'button', children: inPane ? 'Close pane' : 'Open in pane' })
+        ]
+      }),
+      !inPane && jsx(Notes, {})
+    ]
+  })
+}
+
+/** The side pane, its title bar button, shortcut and command. In a narrow window the notes take the whole view instead. */
+function installNotes(ctx) {
+  const isNarrow = () => host.state.viewport.get().narrow
+  let narrow = isNarrow()
+  let drop = null
+
+  // When Hermes closes a plugin's only pane (✕, Ctrl+W) it switches the whole plugin off. So the pane is
+  // registered only while it is open, and `uncloseable` leaves closing it to our own button.
+  const dock = () => ctx.register({
+    area: PANES_AREA,
+    data: { dock: { pane: 'workspace', pos: 'right' }, headerVeto: true, minWidth: '220px', placement: 'main', uncloseable: true, width: '300px' },
+    id: 'notes',
+    render: () => jsx(NotesPane, {}),
+    title: 'Notes'
+  })
+
+  const cover = () => host.openWorkspace(NOTES_PANE, {
+    headerVeto: true,
+    onClose: () => {
+      if (drop) {
+        drop = null
+        remember(false)
+      }
+    },
+    render: () => jsx(NotesPane, {}),
+    title: 'Notes'
+  })
+
+  const show = open => {
+    const close = drop
+
+    drop = null // first: closing the full view reports back to onClose
+    close?.()
+    drop = open ? (narrow ? cover() : dock()) : null
+    $notesOpen.set(open)
+  }
+
+  const remember = open => {
+    ctx.storage.set('notesOpen', open)
+    $notesOpen.set(open)
+  }
+
+  toggleNotes = () => {
+    show(!drop)
+    remember(Boolean(drop))
+
+    if (drop && !narrow) {
+      host.revealPane(NOTES_PANE)
+    }
+  }
+
+  // Made narrow, the chat keeps the window; made wide again, notes that were open come back beside it.
+  ctx.onDispose(host.state.viewport.subscribe(() => {
+    if (isNarrow() !== narrow) {
+      narrow = isNarrow()
+      show(!narrow && ctx.storage.get('notesOpen', false))
+    }
+  }))
+  ctx.onDispose(() => show(false))
+
+  let dropButton = () => {}
+  ctx.onDispose($notesOpen.subscribe(active => {
+    dropButton()
+    dropButton = ctx.register({ area: 'titleBar.tools.right', data: { active, icon: jsx(NoteIcon, { size: 15 }), id: `${ID}-notes`, label: 'Notes', onSelect: () => toggleNotes() }, id: 'notes-button' })
+  }))
+
+  ctx.registerMany([
+    { area: PALETTE_AREA, data: { id: `${ID}.notes`, keywords: ['notes', 'notepad', 'scratchpad'], label: 'Notes', run: () => toggleNotes() }, id: 'open-notes' },
+    { area: KEYBINDS_AREA, data: { category: 'Hermthropic', defaults: ['mod+shift+e'], id: `${ID}.notes`, label: 'Show or hide notes', run: () => toggleNotes() }, id: 'notes-key' }
+  ])
+
+  ctx.addEventListener(window, 'pagehide', () => pads.forEach(pad => pad.flush()))
+  ctx.onDispose(() => {
+    pads.forEach(pad => pad.stop())
+    pads.clear()
+  })
+
+  if (!narrow && ctx.storage.get('notesOpen', false)) {
+    show(true)
+  }
+}
+
 const NO_CHOICE = { effort: '', model: '', provider: '' }
 
 /** Hermes' own model menu, holding a choice for the chat about to start instead of changing a live one. */
@@ -976,7 +1317,7 @@ function ProjectComposer({ project }) {
   const recording = mic.status === 'recording'
 
   const attach = async () => {
-    const picked = await window.hermesDesktop.selectPaths({ defaultPath: rootOf(project), multiple: true, title: 'Attach files' })
+    const picked = await window.hermesDesktop.selectPaths({ defaultPath: isHere() ? rootOf(project) : undefined, multiple: true, title: 'Attach files' })
 
     setFiles(current => [...new Set([...current, ...(picked ?? [])])])
   }
@@ -1173,9 +1514,10 @@ function ProjectDetail({ id, tab }) {
                       children: [
                         jsx(Icon, { name: 'files' }),
                         jsx('span', { className: 'ht-title', title: root, children: 'Files' }),
-                        jsx('button', { 'aria-label': 'Open project folder', className: 'ht-link', disabled: !root, onClick: () => inBrowser() ? setDialog('files') : window.hermesDesktop.openDir(root), type: 'button', children: 'Open' })
+                        jsx('button', { 'aria-label': 'Open project folder', className: 'ht-link', disabled: !root, onClick: () => isHere() ? window.hermesDesktop.openDir(root) : setDialog('files'), type: 'button', children: 'Open' })
                       ]
-                    })
+                    }),
+                    jsx(NotesRow, {})
                   ]
                 })
               ]
@@ -1449,6 +1791,8 @@ export default {
       { area: PALETTE_AREA, data: { id: `${ID}.projects`, keywords: ['projects', 'folders'], label: 'Projects', run: () => openProject(null) }, id: 'open-projects' },
       { area: PALETTE_AREA, data: { id: `${ID}.apply`, keywords: ['theme', 'appearance'], label: 'Theme: Hermthropic', run: () => requestTheme(ID) }, id: 'apply' }
     ])
+
+    installNotes(ctx)
 
     if (!ctx.storage.get('installed', false)) {
       ctx.storage.set('installed', true)
