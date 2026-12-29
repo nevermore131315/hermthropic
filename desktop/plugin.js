@@ -42,7 +42,7 @@ import { useEffect, useRef, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
 const ID = 'hermthropic'
-const VERSION = '0.3.0'
+const VERSION = '0.4.0'
 const PROJECTS_PATH = '/projects'
 const PAGE = 25
 
@@ -419,6 +419,8 @@ button.ht-row:hover .ht-title { text-decoration: underline; text-underline-offse
 .ht-notes textarea { width: 100%; min-height: 160px; max-height: 50vh; field-sizing: content; resize: none; border: 1px solid var(--ui-stroke-secondary); border-radius: 10px; padding: 10px 12px; background: color-mix(in srgb, var(--ui-text-primary) 4%, transparent); color: var(--ui-text-primary); font: inherit; font-size: 14px; line-height: 20px; outline: none; }
 .ht-notes textarea:focus-visible { border-color: var(--ui-text-quaternary); outline: none !important; }
 .ht-notes > .ht-dim { min-height: 18px; }
+.ht-notes-title { display: flex; gap: 8px; min-width: 0; }
+.ht-notes-title .ht-dim { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ht-notes-pick { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .ht-notes-pane { height: 100%; display: flex; flex-direction: column; padding: 10px 14px 12px; border-left: 1px solid var(--ui-stroke-secondary); background: var(--ui-bg-chrome); color: var(--ui-text-primary); font-size: 14px; line-height: 20px; }
 html[data-shell='portal'] .ht-notes-pane { padding-top: 48px; }
@@ -487,7 +489,7 @@ async function syncFiled() {
 
   const before = $filed.get()
 
-  if (ids.size !== before.size || [...ids].some(([id, project]) => before.get(id)?.name !== project.name)) {
+  if (ids.size !== before.size || [...ids].some(([id, project]) => before.get(id)?.id !== project.id || before.get(id).name !== project.name)) {
     $filed.set(ids)
   }
 }
@@ -949,20 +951,22 @@ function InstructionsDialog({ onClose, project }) {
 const NoteIcon = ({ size }) => jsx(Icon, { name: 'notes', size })
 
 // ── Notes ────────────────────────────────────────────────────────────────────
-// One plain-text notepad per Hermes server, the same in every project and chat. It is a file on the
-// server, so every device connected to it shows the same notes. Nothing here adds it to a chat.
+// One plain-text notepad per project, and a general one for chats outside any project. They are files on the
+// Hermes server, so every device connected to it shows the same notes. Nothing here adds them to a chat.
 
-const NOTES_FILE = '~/.hermes/notepad.md'
+const notesFile = project => `~/.hermes/notepad${project && `-${project.replace(/[^\w-]/g, '_')}`}.md`
 const NOTES_PANE = `${ID}:notes`
 const NOTES_SAVE = 500
 const NOTES_CHECK = 5_000
-const pads = new Map() // connection id -> pad, so switching servers can't carry notes from one to another
+const pads = new Map() // one per server and project, so switching can't carry notes from one to another
+const $notesFor = atom(null) // whose notes go with what is on screen: a project id, '' for the general ones, null while finding out
 const $notesOpen = atom(false) // the side pane
 let toggleNotes = () => {}
 
 /** `base` is what the server last held as far as this window knows (null: not read yet). Text that differs from it is unsaved. */
-function makePad(connectionId) {
-  const draftKey = `notes:${connectionId ?? ''}`
+function makePad(connectionId, project) {
+  const file = notesFile(project)
+  const draftKey = `notes:${connectionId ?? ''}${project && `:${project}`}`
   const draft = store.get(draftKey, null) // typed earlier and never confirmed as saved
   const $pad = atom({ base: draft?.base ?? null, problem: false, text: draft?.text ?? '', theirs: null })
   let running = null
@@ -981,13 +985,13 @@ function makePad(connectionId) {
 
   const read = async () => {
     try {
-      const file = await call(`/api/fs/read-text?full=1&path=${encodeURIComponent(NOTES_FILE)}`)
+      const found = await call(`/api/fs/read-text?full=1&path=${encodeURIComponent(file)}`)
 
-      if (typeof file?.text !== 'string' || file.truncated || file.binary) {
+      if (typeof found?.text !== 'string' || found.truncated || found.binary) {
         throw new Error('The notes file could not be read in full.')
       }
 
-      return file.text
+      return found.text
     } catch (error) {
       if (/\b404\b/.test(String(error?.message ?? error))) {
         return '' // nothing written yet
@@ -1014,7 +1018,7 @@ function makePad(connectionId) {
     }
 
     if (now !== text) {
-      await call('/api/fs/write-text', { content: text, path: NOTES_FILE })
+      await call('/api/fs/write-text', { content: text, path: file })
     }
 
     set({ base: text })
@@ -1095,16 +1099,79 @@ function makePad(connectionId) {
   }
 }
 
-function padFor(connectionId) {
-  if (!pads.has(connectionId)) {
-    pads.set(connectionId, makePad(connectionId))
+function padFor(connectionId, project) {
+  const key = JSON.stringify([connectionId, project])
+
+  if (!pads.has(key)) {
+    pads.set(key, makePad(connectionId, project))
   }
 
-  return pads.get(connectionId)
+  return pads.get(key)
 }
 
-function Notes() {
-  const pad = padFor(useValue(host.state.connectionId))
+const projectOfFolder = async (cwd, profile) => (cwd && (await host.request('projects.for_cwd', { cwd, profile })).project?.id) || ''
+
+/** The rule Hermes files chats by: the project a chat was put in, else the one that owns its folder. An empty project_id means it was taken out of all of them. */
+async function projectOfChat(chat, profile) {
+  const { cwd, git_repo_root: repo, project_id: chosen } = await server(`/api/sessions/${encodeURIComponent(chat)}`)
+
+  if (chosen === '' || (chosen && (await listProjects(profile)).some(project => project.id === chosen && !project.archived))) {
+    return chosen
+  }
+
+  return projectOfFolder(cwd || repo, profile)
+}
+
+/** Keep $notesFor on the project of the page, chat or new chat in front. Not known yet gives null: better a moment of nothing than typing into the wrong notes. */
+function followProject(ctx) {
+  const places = new Map() // chat, or folder of a new chat -> its project when last asked
+  let queued = false
+  let turn = 0
+
+  const look = async () => {
+    const mine = ++turn
+    const show = id => mine === turn && $notesFor.set(id)
+    const page = window.location.hash.match(/^#\/projects\?(.*)$/)?.[1]
+    const open = page && new URLSearchParams(page).get('project')
+
+    if (open) {
+      return show(open)
+    }
+
+    const chat = host.state.focusedStoredSessionId.get()
+    const cwd = host.state.cwd.get()
+    const profile = profileNow()
+    const key = JSON.stringify([host.state.connectionId.get(), profile, chat ? { chat } : { cwd }])
+
+    show(places.get(key) ?? $filed.get().get(chat)?.id ?? null)
+    places.set(key, await (chat ? projectOfChat(chat, profile) : projectOfFolder(cwd, profile)))
+    show(places.get(key))
+  }
+
+  const follow = () => void look().catch(error => console.warn(`[${ID}] notes`, error))
+
+  for (const state of [$open, host.state.connectionId, host.state.cwd, host.state.focusedStoredSessionId, host.state.gateway, host.state.profile]) {
+    ctx.onDispose(state.subscribe(follow))
+  }
+
+  ctx.addEventListener(window, 'hashchange', follow)
+  ctx.addEventListener(window, 'popstate', follow)
+  ctx.setInterval(() => $notesFor.get() === null && follow(), NOTES_CHECK)
+  ctx.onEvent('projects.changed', follow)
+  // A chat may have been moved. This comes often while one is answering, so ask once a second at most.
+  ctx.onEvent('sessions.changed', () => {
+    if ($notesOpen.get() && !queued) {
+      queued = true
+      ctx.setTimeout(() => {
+        queued = false
+        follow()
+      }, 1_000)
+    }
+  })
+}
+
+function Notes({ name, project }) {
+  const pad = padFor(useValue(host.state.connectionId), project)
   const { base, problem, text, theirs } = useValue(pad.$pad)
 
   useEffect(() => pad.watch(), [pad])
@@ -1124,7 +1191,7 @@ function Notes() {
         disabled: base === null,
         onBlur: pad.flush,
         onChange: event => pad.edit(event.target.value),
-        placeholder: 'Notes to yourself. They stay the same in every project.',
+        placeholder: project ? `Notes to yourself${name ? ` about ${name}` : ''}.` : 'Notes to yourself, for chats outside a project.',
         value: text
       }),
       theirs === null
@@ -1146,17 +1213,32 @@ function Notes() {
   })
 }
 
-const NotesPane = () => jsxs('div', {
-  className: 'ht-notes-pane',
-  children: [
-    jsxs('div', { className: 'ht-head', children: ['Notes', jsx(IconButton, { icon: 'close', label: 'Close notes', onClick: () => toggleNotes(), size: 16 })] }),
-    jsx(Notes, {})
-  ]
-})
+function NotesPane() {
+  const project = useValue($notesFor)
+  const online = useValue(host.state.gateway) === 'open'
+  const name = useProjects().projects.find(item => item.id === project)?.name
 
-/** On a project page: the notepad itself, unless it is already open in the side pane. */
-function NotesRow() {
-  const inPane = useValue($notesOpen)
+  return jsxs('div', {
+    className: 'ht-notes-pane',
+    children: [
+      jsxs('div', {
+        className: 'ht-head',
+        children: [
+          jsxs('span', { className: 'ht-notes-title', title: name, children: ['Notes', jsx('span', { className: 'ht-dim', children: project === '' ? 'General' : name })] }),
+          jsx(IconButton, { icon: 'close', label: 'Close notes', onClick: () => toggleNotes(), size: 16 })
+        ]
+      }),
+      project === null
+        ? jsx('div', { className: 'ht-dim', role: 'status', children: online ? 'Loading…' : "Hermes can't be reached. Trying again…" })
+        : jsx(Notes, { name, project }, project)
+    ]
+  })
+}
+
+/** On a project page: its notepad, unless the side pane is already showing it. */
+function NotesRow({ project }) {
+  const infront = useValue($notesFor) === project.id // not so for a project tab behind something else
+  const inPane = useValue($notesOpen) && infront
 
   return jsxs('div', {
     children: [
@@ -1165,10 +1247,10 @@ function NotesRow() {
         children: [
           jsx(NoteIcon, {}),
           jsx('span', { className: 'ht-title', children: 'Notes' }),
-          jsx('button', { className: 'ht-link', onClick: () => toggleNotes(), title: inPane ? 'Close the side pane' : 'Keep these notes open beside your chats', type: 'button', children: inPane ? 'Close pane' : 'Open in pane' })
+          infront && jsx('button', { className: 'ht-link', onClick: () => toggleNotes(), title: inPane ? 'Close the side pane' : "Keep these notes open beside this project's chats", type: 'button', children: inPane ? 'Close pane' : 'Open in pane' })
         ]
       }),
-      !inPane && jsx(Notes, {})
+      !inPane && jsx(Notes, { name: project.name, project: project.id }, project.id)
     ]
   })
 }
@@ -1232,6 +1314,8 @@ function installNotes(ctx) {
     }
   }))
   ctx.onDispose(() => show(false))
+
+  followProject(ctx)
 
   let dropButton = () => {}
   ctx.onDispose($notesOpen.subscribe(active => {
@@ -1517,7 +1601,7 @@ function ProjectDetail({ id, tab }) {
                         jsx('button', { 'aria-label': 'Open project folder', className: 'ht-link', disabled: !root, onClick: () => isHere() ? window.hermesDesktop.openDir(root) : setDialog('files'), type: 'button', children: 'Open' })
                       ]
                     }),
-                    jsx(NotesRow, {})
+                    jsx(NotesRow, { project })
                   ]
                 })
               ]
@@ -1748,6 +1832,7 @@ export default {
     const sync = () => host.state.gateway.get() === 'open' && syncFiled().catch(error => console.warn(`[${ID}] project sync failed`, error))
     ctx.onDispose(host.state.gateway.subscribe(sync))
     ctx.setInterval(sync, 30_000)
+    ctx.onEvent('projects.changed', sync)
 
     // "Project / Chat" in the header. The project half is painted by CSS, so its click is matched by width.
     const root = document.documentElement
